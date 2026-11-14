@@ -139,19 +139,30 @@ export async function connectAmazefAccount(
 
   const storedEmail = result.email ?? normalizedEmail;
   const supabase = getSupabaseAdmin();
-  const { error } = await supabase.from("amazef_connections").upsert(
-    {
-      user_id: userId,
-      amazef_email: storedEmail,
-      amazef_user_id: result.amazefUserId,
-      connected: true,
-      connected_at: new Date().toISOString(),
-    },
-    { onConflict: "user_id" },
-  );
 
-  if (error) {
-    throw new AmazefConnectionError(error.message);
+  // Prefer security-definer RPC (bypasses RLS edge cases). Fall back to upsert.
+  const { error: rpcError } = await supabase.rpc("upsert_amazef_connection", {
+    p_user_id: userId,
+    p_amazef_email: storedEmail,
+    p_amazef_user_id: result.amazefUserId,
+    p_connected: true,
+  });
+
+  if (rpcError) {
+    const { error } = await supabase.from("amazef_connections").upsert(
+      {
+        user_id: userId,
+        amazef_email: storedEmail,
+        amazef_user_id: result.amazefUserId,
+        connected: true,
+        connected_at: new Date().toISOString(),
+      },
+      { onConflict: "user_id" },
+    );
+
+    if (error) {
+      throw new AmazefConnectionError(error.message);
+    }
   }
 
   return { connected: true, amazefEmail: storedEmail };
