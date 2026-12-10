@@ -8,10 +8,14 @@ function countDescriptionPlainTextLength(html: string): number {
 }
 
 function scoreTitleLength(len: number): { points: number; passed: boolean } {
+  // 75–80 characters is the target, not a publish requirement. Natural SEO
+  // titles should not be padded with filler just to satisfy a length score.
+  if (len > 80) return { points: 0, passed: false };
   if (len >= 75) return { points: 20, passed: true };
-  if (len >= 60) return { points: 15, passed: false };
-  if (len >= 40) return { points: 10, passed: false };
-  return { points: 5, passed: false };
+  if (len >= 60) return { points: 15, passed: true };
+  if (len >= 40) return { points: 10, passed: true };
+  if (len >= 25) return { points: 5, passed: false };
+  return { points: 0, passed: false };
 }
 
 function scorePhotoCount(count: number): { points: number; passed: boolean } {
