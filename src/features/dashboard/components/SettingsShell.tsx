@@ -30,6 +30,10 @@ export function SettingsShell() {
   const [autoSyncBusy, setAutoSyncBusy] = useState(false);
   const [autoSyncLoaded, setAutoSyncLoaded] = useState(false);
 
+  const [aliConnected, setAliConnected] = useState(false);
+  const [aliExpiresAt, setAliExpiresAt] = useState<string | null>(null);
+  const [aliStatusLoaded, setAliStatusLoaded] = useState(false);
+
   useEffect(() => {
     const id = sessionStorage.getItem("ecomtools_user_id");
     if (!id) {
@@ -89,6 +93,24 @@ export function SettingsShell() {
         setAutoSyncLoaded(true);
       });
   }, [userId]);
+
+  useEffect(() => {
+    void fetch("/api/aliexpress/status")
+      .then(async (response) => {
+        const data = (await response.json()) as {
+          connected?: boolean;
+          accessTokenExpiresAt?: string | null;
+        };
+        if (!response.ok) return;
+        setAliConnected(Boolean(data.connected));
+        setAliExpiresAt(data.accessTokenExpiresAt ?? null);
+      })
+      .catch(() => {
+        setAliConnected(false);
+        setAliExpiresAt(null);
+      })
+      .finally(() => setAliStatusLoaded(true));
+  }, []);
 
   const usagePercent = useMemo(() => {
     if (!dailyLimit || dailyLimit <= 0) return 0;
@@ -440,6 +462,44 @@ export function SettingsShell() {
               <p className="mt-1 text-xs text-[#6B7280]">
                 Daily request usage resets automatically every 24 hours.
               </p>
+            </div>
+          </div>
+        </section>
+
+        <section className="mt-6 rounded-2xl border border-gray-100 bg-white p-6 shadow-sm">
+          <div className="mb-2 flex items-center gap-2">
+            <DashboardIcon name="settings" className="h-5 w-5 text-brand" />
+            <h2 className="text-lg font-semibold text-[#111827]">Integrations</h2>
+          </div>
+          <p className="mb-5 text-sm text-[#6B7280]">
+            Connect AliExpress so product fetch and listing can use the official Dropship API.
+            Tokens are saved automatically; expired access tokens refresh themselves.
+          </p>
+
+          <div className="rounded-xl border border-gray-100 bg-gray-50/70 p-4">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <p className="text-sm font-semibold text-[#111827]">AliExpress</p>
+                <p className="mt-1 text-xs text-[#6B7280]">
+                  Status:{" "}
+                  {!aliStatusLoaded
+                    ? "Checking…"
+                    : aliConnected
+                      ? "Connected"
+                      : "Not connected"}
+                </p>
+                {aliConnected && aliExpiresAt ? (
+                  <p className="mt-1 text-xs text-[#6B7280]">
+                    Access token expires: {new Date(aliExpiresAt).toLocaleString()}
+                  </p>
+                ) : null}
+              </div>
+              <a
+                href="/api/aliexpress/login"
+                className="inline-flex items-center rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-brand-dark"
+              >
+                {aliConnected ? "Reconnect AliExpress" : "Connect AliExpress"}
+              </a>
             </div>
           </div>
         </section>

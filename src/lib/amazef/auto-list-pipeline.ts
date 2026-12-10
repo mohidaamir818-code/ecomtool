@@ -313,7 +313,7 @@ export async function prepareAmazefAutoListDraft(
   const [listing, editedPhotos] = await Promise.all([
     runPrepareStep(
       "Listing generation",
-      () => generateEbayListing(product, listingPrice),
+      () => generateEbayListing(product, listingPrice, "amazef"),
       { timeoutMs: 30_000, maxAttempts: 1 },
     ),
     timedPhotoEdit,

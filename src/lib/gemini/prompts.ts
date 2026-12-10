@@ -1,6 +1,7 @@
 import "server-only";
 
-import type { ListingProductSource } from "@/types/listing-generator";
+import type { ListingProductSource, ListingPlatform } from "@/types/listing-generator";
+import { AMAZEF_CATEGORIES } from "@/features/listings/lib/amazef-categories";
 import {
   CANONICAL_ITEM_SPECIFIC_NAMES,
   DEFAULT_EBAY_CONDITION,
@@ -13,6 +14,7 @@ import {
 export function buildListingPrompt(
   product: ListingProductSource,
   recommendedPrice?: number,
+  platform: ListingPlatform = "ebay",
 ): string {
   const price =
     recommendedPrice ?? Number((product.price * 2.5).toFixed(2));
@@ -22,9 +24,11 @@ export function buildListingPrompt(
 
   const fieldList = CANONICAL_ITEM_SPECIFIC_NAMES.join(", ");
 
-  return `You are an expert eBay UK listing copywriter for online sellers.
+  const platformName = platform === "amazef" ? "Amazef UK" : "eBay UK";
 
-Create a complete, SEO-optimized eBay listing from this product data.
+  return `You are an expert ${platformName} listing copywriter for online sellers.
+
+Create a complete, search-optimized marketplace listing from this product data.
 
 PRODUCT DATA:
 - Title: ${product.title}
@@ -36,9 +40,7 @@ PRODUCT DATA:
 - Detected sizes: ${sizes.length > 0 ? sizes.join(", ") : "none"}
 
 RULES FOR seoTitle:
-- MUST be EXACTLY 80 characters — count every character before returning JSON
-- If your draft is shorter than 80, pad with relevant product keywords until it reaches exactly 80
-- Never return fewer than 80 or more than 80 characters
+- Keep it under 80 characters, and use the available space naturally without filler or repeated keywords
 - Start with the most searchable main keyword first
 - Include key feature and condition (New)
 - No brand names — never use Nike, Apple, Samsung, etc.
@@ -46,12 +48,13 @@ RULES FOR seoTitle:
 - NEVER mention suppliers, marketplaces, China, dropshipping, wholesale, warehouses, or processing times
 
 RULES FOR descriptionHtml:
-- Valid HTML for eBay only: h2, p, ul, li, strong
+- Valid, clean HTML: h2, p, ul, li, strong
 - Start with H2 containing the product name
+- Lead with the main product keyword naturally in the opening paragraph; use related terms only when they accurately describe this item
 - Key features as bullet points with bold labels (e.g. <strong>Material:</strong> ...)
 - Include Compatibility section if relevant
-- Include "What's in the box" section
-- Include a professional seller guarantee statement
+- Include package contents only when supported by the supplied product data; do not invent features, materials, compatibility, certifications, or guarantees
+- Include a concise, factual closing sentence; never invent a warranty or guarantee
 - Concise HTML, max ~400 words, professional English, no grammar errors
 - NEVER mention: AliExpress, Alibaba, China, dropshipping, supplier, wholesale, DHgate, Temu, Made in China, Ships from China, processing time, warehouse
 
@@ -73,7 +76,8 @@ RULES FOR itemSpecifics:
 
 OTHER RULES:
 - suggestedPrice: use ${price} ${currency}
-- categorySuggestion: best eBay UK category path as text
+- categorySuggestion: choose the most specific accurate category and subcategory path for ${platformName}
+${platform === "amazef" ? `- Amazef top-level categories are: ${AMAZEF_CATEGORIES.join(", ")}. The first path segment MUST be exactly one of these; add a relevant subcategory after > when it is clear.` : "- Use the best eBay UK category path as text."}
 - condition: "${DEFAULT_EBAY_CONDITION}" unless clearly used product
 - brand: ALWAYS "${UNBRANDED}"
 

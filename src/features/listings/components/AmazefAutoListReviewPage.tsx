@@ -13,6 +13,7 @@ import {
   writeSavedAmazefHandlingTime,
 } from "@/features/listings/lib/amazef-auto-listing";
 import { ensureAmazefOffers } from "@/features/listings/lib/amazef-offers";
+import { AMAZEF_CATEGORIES, splitAmazefCategory } from "@/features/listings/lib/amazef-categories";
 import { ebayPrimaryButtonClass, ebaySecondaryButtonClass } from "@/features/listings/lib/ebay-ui";
 import { AmazefBestOffersPanel } from "./AmazefBestOffersPanel";
 import { EbayDescriptionImagesPanel } from "./EbayDescriptionImagesPanel";
@@ -270,10 +271,9 @@ export function AmazefAutoListReviewPage({
     }
   }
 
-  const categoryParts = draft.listing.categorySuggestion.split(">").map((part) => part.trim());
-  const categoryLeaf = categoryParts[categoryParts.length - 1] || draft.listing.categorySuggestion;
-  const categoryParent =
-    categoryParts.length > 1 ? categoryParts.slice(0, -1).join(" > ") : null;
+  const { category: amazefCategory, subcategory: amazefSubcategory } = splitAmazefCategory(
+    draft.listing.categorySuggestion,
+  );
   const skuValue = draft.product.internalProductSku ?? "";
 
   return (
@@ -357,12 +357,39 @@ export function AmazefAutoListReviewPage({
 
         <div className="mt-8 border-t border-[#E5E5E5] pt-8">
           <h2 className="text-sm font-bold uppercase tracking-wide text-[#191919]">Item category</h2>
-          <div className="mt-4">
-            <p className="text-sm font-semibold text-[#3665F3]">{categoryLeaf || "No category"}</p>
-            {categoryParent ? (
-              <p className="mt-1 text-sm text-[#707070]">in {categoryParent}</p>
-            ) : null}
-          </div>
+          <label className="mt-4 block max-w-xl">
+            <span className="text-sm font-medium text-[#191919]">Category</span>
+            <select
+              value={amazefCategory}
+              onChange={(event) =>
+                onChange({
+                  listing: {
+                    ...draft.listing,
+                    categorySuggestion: [event.target.value, amazefSubcategory].filter(Boolean).join(" > "),
+                  },
+                })
+              }
+              className="mt-2 w-full rounded-lg border border-[#C5C5C5] bg-white px-3 py-3 text-sm outline-none focus:border-[#3665F3]"
+            >
+              {AMAZEF_CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}
+            </select>
+          </label>
+          <label className="mt-4 block max-w-xl">
+            <span className="text-sm font-medium text-[#191919]">Subcategory</span>
+            <input
+              value={amazefSubcategory}
+              onChange={(event) =>
+                onChange({
+                  listing: {
+                    ...draft.listing,
+                    categorySuggestion: [amazefCategory, event.target.value.trim()].filter(Boolean).join(" > "),
+                  },
+                })
+              }
+              placeholder="Add the closest matching subcategory"
+              className="mt-2 w-full rounded-lg border border-[#C5C5C5] bg-white px-3 py-3 text-sm outline-none focus:border-[#3665F3]"
+            />
+          </label>
         </div>
       </section>
 

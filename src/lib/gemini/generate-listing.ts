@@ -9,7 +9,8 @@ import {
   UNBRANDED,
 } from "@/lib/listings/item-specifics";
 import { sanitizeListingContent } from "@/lib/listings/listing-sanitize";
-import type { GeneratedListing, ListingProductSource } from "@/types/listing-generator";
+import { AMAZEF_CATEGORIES } from "@/features/listings/lib/amazef-categories";
+import type { GeneratedListing, ListingPlatform, ListingProductSource } from "@/types/listing-generator";
 
 interface AiListingResponse {
   seoTitle?: string;
@@ -21,29 +22,43 @@ interface AiListingResponse {
   condition?: string;
 }
 
-function padTitleTo80(title: string, productTitle: string): string {
-  let result = title.trim().slice(0, 80);
-  if (result.length >= 80) return result;
+function normalizeSeoTitle(title: string, productTitle: string): string {
+  const clean = title.replace(/\s+/g, " ").trim();
+  const fallback = productTitle.replace(/\s+/g, " ").trim();
+  const candidate = clean || fallback;
+  if (candidate.length <= 80) return candidate;
+  const cut = candidate.slice(0, 80);
+  const lastSpace = cut.lastIndexOf(" ");
+  return (lastSpace >= 48 ? cut.slice(0, lastSpace) : cut).trim();
+}
 
-  const fillerWords = productTitle
-    .replace(/[^\w\s]/g, " ")
-    .split(/\s+/)
-    .filter((w) => w.length > 2 && !result.toLowerCase().includes(w.toLowerCase()));
+function normalizeAmazefCategory(value: string, product: ListingProductSource): string {
+  const [suggestedRoot, ...subcategory] = value.split(">").map((part) => part.trim());
+  const root = AMAZEF_CATEGORIES.find((category) => category.toLowerCase() === suggestedRoot?.toLowerCase());
+  if (root) return [root, ...subcategory.filter(Boolean)].join(" > ");
 
-  for (const word of fillerWords) {
-    if (result.length >= 80) break;
-    const addition = result.length > 0 ? ` ${word}` : word;
-    if (result.length + addition.length <= 80) {
-      result += addition;
-    }
-  }
-
-  while (result.length < 80) {
-    result += result.length < 77 ? " New" : " UK";
-    if (result.length > 80) break;
-  }
-
-  return result.slice(0, 80);
+  const text = `${product.title} ${product.description ?? ""} ${value}`.toLowerCase();
+  const rules: Array<[string, RegExp]> = [
+    ["Tech Accessories", /phone|charger|cable|adapter|computer|headphone|earbud|speaker|power bank|smart home|tablet|usb|tech/],
+    ["Clothing", /shirt|dress|coat|jacket|trouser|sock|vest|clothing|hoodie|sweater|underwear/],
+    ["Shoes", /shoe|sneaker|boot|slipper|sandal|footwear/],
+    ["Bags & Accessories", /bag|wallet|purse|backpack|luggage|handbag/],
+    ["Beauty & Personal Care", /beauty|skin|cosmetic|makeup|hair|tooth|shaver|groom|personal care/],
+    ["Kitchen & Dining", /kitchen|cook|utensil|pan |pot |dining|food storage|bottle|mug/],
+    ["Pets & Pet Supplies", /pet|dog|cat|puppy|kitten|aquarium/],
+    ["Automotives", /car |automotive|vehicle|motorcycle|auto |windshield|steering/],
+    ["Sports & Outdoors", /sport|fitness|camping|outdoor|hiking|cycling|exercise|fishing/],
+    ["Toys & Games", /toy|game|puzzle|doll|lego|playset/],
+    ["Baby & Kids", /baby|infant|toddler|kids|children/],
+    ["Jewellery & Watches", /jewel|watch|bracelet|necklace|earring|ring/],
+    ["Furniture", /furniture|chair|table|sofa|desk|shelf|cabinet/],
+    ["Tools & Home Improvement", /tool|drill|screw|repair|hardware|plumbing|electrical|improvement/],
+    ["Gaming", /gaming|console|controller|playstation|xbox/],
+    ["Office & Stationery", /office|stationery|pen |notebook|printer|desk organizer/],
+    ["Gifts & Special Occasions", /gift|birthday|christmas|party|wedding|holiday/],
+  ];
+  const match = rules.find(([, pattern]) => pattern.test(text))?.[0];
+  return match ?? "Home & Living";
 }
 
 function normalizeCondition(raw?: string): string {
@@ -60,6 +75,7 @@ function normalizeCondition(raw?: string): string {
 export async function generateEbayListing(
   product: ListingProductSource,
   recommendedPrice?: number,
+  platform: ListingPlatform = "ebay",
 ): Promise<GeneratedListing> {
   const fallbackPrice = recommendedPrice ?? Number((product.price * 2.5).toFixed(2));
   const currency = product.currency === "USD" ? "GBP" : product.currency;
@@ -71,7 +87,7 @@ export async function generateEbayListing(
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       raw = await generateAiJson<AiListingResponse>(
-        buildListingPrompt(product, recommendedPrice ?? fallbackPrice),
+        buildListingPrompt(product, recommendedPrice ?? fallbackPrice, platform),
         { maxTokens: 4096 },
       );
       break;
@@ -106,12 +122,15 @@ export async function generateEbayListing(
   itemSpecifics = sanitized.itemSpecifics;
 
   return {
-    seoTitle: padTitleTo80(sanitized.seoTitle, product.title),
+    seoTitle: normalizeSeoTitle(sanitized.seoTitle, product.title),
     descriptionHtml: sanitized.descriptionHtml,
     suggestedPrice,
     currency: raw.currency?.trim() || currency,
     itemSpecifics,
-    categorySuggestion: raw.categorySuggestion?.trim() || "General",
+    categorySuggestion:
+      platform === "amazef"
+        ? normalizeAmazefCategory(raw.categorySuggestion?.trim() || "", product)
+        : raw.categorySuggestion?.trim() || "General",
     categoryId: null,
     condition,
     brand: UNBRANDED,

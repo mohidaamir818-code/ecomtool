@@ -4,7 +4,7 @@ import { generateEbayListing } from "@/lib/gemini/generate-listing";
 import { fetchListingProductSource } from "@/lib/listings/product-source";
 import { logUserApiRequest } from "@/lib/requests/tracker";
 import { requireActiveUser, userBlockErrorResponse } from "@/lib/user/block-api-helpers";
-import type { ListingProductSource } from "@/types/listing-generator";
+import type { ListingPlatform, ListingProductSource } from "@/types/listing-generator";
 
 export async function POST(request: NextRequest) {
   let userId: string | null = null;
@@ -15,6 +15,7 @@ export async function POST(request: NextRequest) {
       url?: string;
       product?: ListingProductSource;
       recommendedPrice?: number;
+      platform?: ListingPlatform;
     };
     userId = body.userId?.trim() ?? null;
 
@@ -36,7 +37,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const listing = await generateEbayListing(product, body.recommendedPrice);
+    const listing = await generateEbayListing(
+      product,
+      body.recommendedPrice,
+      body.platform === "amazef" ? "amazef" : "ebay",
+    );
 
     void logUserApiRequest({
       userId,

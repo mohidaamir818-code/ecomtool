@@ -2,12 +2,28 @@ import "server-only";
 
 import { serverEnv } from "@/lib/env";
 import { getAmazefEmail } from "@/lib/amazef/connection";
+import {
+  canUseAmazefDirectIntake,
+  listDraftOnAmazefDirect,
+} from "@/lib/amazef/listing-intake-direct";
 import { normalizeAmazefHandlingTimeLabel } from "@/features/listings/lib/amazef-auto-listing";
 import { fetchAliExpressShippingDaysLabel } from "@/lib/listings/aliexpress-shipping-days";
+import { getAppOrigin } from "@/lib/env";
+import { buildDescriptionHtmlWithImages } from "@/features/listings/lib/draft-utils";
+import { normalizeAmazefCategoryPath } from "@/features/listings/lib/amazef-categories";
 import type { ListingDraft, ListOnEbayResult } from "@/types/listing-generator";
 
 const AMAZEF_FETCH_TIMEOUT_MS = 30000;
 const AMAZEF_PUBLIC_ORIGIN = "https://amazef.com";
+
+function getDescriptionImageOrigin(): string {
+  try {
+    return getAppOrigin();
+  } catch {
+    // Keep direct source image URLs usable when APP_URL is not configured.
+    return "";
+  }
+}
 
 export class AmazefListingError extends Error {
   status: number;
@@ -135,15 +151,7 @@ export async function listDraftOnAmazef(
     );
   }
 
-  const secret = serverEnv.amazefListingSecret();
-  if (!secret) {
-    throw new AmazefListingError(
-      "AMAZEF_LISTING_SECRET is not configured. Add the same secret used by Amazef, then redeploy.",
-      500,
-      "",
-    );
-  }
-
+  const secrets = serverEnv.amazefListingSecretCandidates();
   const amazefEmail = await getAmazefEmail(userId);
   if (!amazefEmail) {
     throw new AmazefListingError(
@@ -161,93 +169,167 @@ export async function listDraftOnAmazef(
   );
 
   const listingDraft = normalizeDraftForAmazef(draft, shippingDaysLabel, handlingTimeLabel);
+  listingDraft.listing = {
+    ...listingDraft.listing,
+    categorySuggestion: normalizeAmazefCategoryPath(listingDraft.listing.categorySuggestion),
+  };
+  const descriptionPhotos = listingDraft.descriptionPhotos ?? [];
+  if (descriptionPhotos.some((photo) => photo.selected)) {
+    listingDraft.listing = {
+      ...listingDraft.listing,
+      descriptionHtml: buildDescriptionHtmlWithImages(
+        listingDraft.listing.descriptionHtml,
+        descriptionPhotos,
+        getDescriptionImageOrigin(),
+        listingDraft.listing.seoTitle,
+      ),
+    };
+  }
+  const requestBody = JSON.stringify({
+    userId,
+    externalUserRef: amazefEmail,
+    draft: listingDraft,
+    shippingDays: shippingDaysLabel,
+    deliveryTime: shippingDaysLabel,
+    handlingTime: handlingTimeLabel,
+    ...(promotions && Object.keys(promotions).length > 0 ? { promotions } : {}),
+  });
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), AMAZEF_FETCH_TIMEOUT_MS);
+  let lastUnauthorized: { secretLen: number; rawBody: string; statusText: string } | null =
+    null;
 
-  let response: Response;
-  try {
-    response = await fetch(`${baseUrl}/api/listings/create`, {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${secret}`,
-      },
-      body: JSON.stringify({
-        userId,
-        externalUserRef: amazefEmail,
-        draft: listingDraft,
-        shippingDays: shippingDaysLabel,
-        deliveryTime: shippingDaysLabel,
-        handlingTime: handlingTimeLabel,
-        ...(promotions && Object.keys(promotions).length > 0 ? { promotions } : {}),
-      }),
-      cache: "no-store",
-      signal: controller.signal,
-    });
-  } catch (error) {
-    const aborted =
-      (error instanceof Error && error.name === "AbortError") ||
-      (typeof error === "object" &&
-        error !== null &&
-        "name" in error &&
-        (error as { name?: string }).name === "AbortError");
+  for (const secret of secrets) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), AMAZEF_FETCH_TIMEOUT_MS);
 
-    if (aborted) {
+    let response: Response;
+    try {
+      response = await fetch(`${baseUrl}/api/listings/create`, {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${secret}`,
+        },
+        body: requestBody,
+        cache: "no-store",
+        signal: controller.signal,
+      });
+    } catch (error) {
+      const aborted =
+        (error instanceof Error && error.name === "AbortError") ||
+        (typeof error === "object" &&
+          error !== null &&
+          "name" in error &&
+          (error as { name?: string }).name === "AbortError");
+
+      if (aborted) {
+        throw new AmazefListingError(
+          "Amazef listing timed out after 30s. Check Amazef /api/listings/create is healthy, then retry.",
+          504,
+          "",
+        );
+      }
+
       throw new AmazefListingError(
-        "Amazef listing timed out after 30s. Check Amazef /api/listings/create is healthy, then retry.",
-        504,
+        `Could not reach Amazef listing API: ${error instanceof Error ? error.message : "network error"}`,
+        502,
+        "",
+      );
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    const rawBody = await response.text().catch(() => "");
+    const payload = parseJsonSafe<AmazefCreateResponse | null>(rawBody, null);
+
+    console.log("[Amazef list] create response", {
+      status: response.status,
+      ok: response.ok,
+      hasPayload: Boolean(payload),
+      error: payload?.error ?? null,
+      secretLen: secret.length,
+      bodyPreview: rawBody.replace(/\s+/g, " ").slice(0, 240),
+    });
+
+    if (response.status === 401 || /unauthorized/i.test(payload?.error || "")) {
+      lastUnauthorized = {
+        secretLen: secret.length,
+        rawBody,
+        statusText: response.statusText,
+      };
+      continue;
+    }
+
+    if (!response.ok || !payload || payload.success === false) {
+      throw mapAmazefCreateFailure(response.status, payload, rawBody, response.statusText, {
+        baseUrl,
+        secretLen: secret.length,
+      });
+    }
+
+    return {
+      sku: payload.sku ? String(payload.sku) : (draft.product.internalProductSku ?? ""),
+      offerId: payload.productId != null ? String(payload.productId) : "",
+      listingId: payload.productId != null ? String(payload.productId) : null,
+      listingUrl: resolveAmazefListingUrl(payload.listingUrl, payload.productId),
+      variants: draft.variants.map((variant) => {
+        const source = draft.product.variants?.find((entry) => entry.id === variant.id);
+        return {
+          sku: variant.sku,
+          offerId: payload.productId != null ? String(payload.productId) : "",
+          label: variant.label,
+          price: variant.price > 0 ? variant.price : draft.listing.suggestedPrice,
+          quantity: resolveSellableQuantity(variant),
+          aliVariantId: variant.id,
+          aliPrice: variant.aliExpressPrice ?? source?.price ?? draft.product.price,
+          aliStock: source?.stock ?? draft.product.stock,
+        };
+      }),
+    };
+  }
+
+  // Railway Bearer is out of sync — write through Amazef Supabase (same DB intake uses).
+  if (canUseAmazefDirectIntake()) {
+    try {
+      console.warn(
+        "[Amazef list] Railway Unauthorized; falling back to direct Amazef Supabase intake",
+      );
+      return await listDraftOnAmazefDirect(
+        userId,
+        listingDraft,
+        amazefEmail,
+        promotions,
+        shippingDaysLabel,
+        handlingTimeLabel,
+      );
+    } catch (error) {
+      console.error("[Amazef list] direct intake failed:", error);
+      throw new AmazefListingError(
+        `Amazef listing auth failed and direct intake failed: ${
+          error instanceof Error ? error.message : "unknown error"
+        }`,
+        502,
         "",
       );
     }
+  }
 
-    throw new AmazefListingError(
-      `Could not reach Amazef listing API: ${error instanceof Error ? error.message : "network error"}`,
-      502,
-      "",
+  if (lastUnauthorized) {
+    throw mapAmazefCreateFailure(
+      401,
+      { success: false, error: "Unauthorized" },
+      lastUnauthorized.rawBody,
+      lastUnauthorized.statusText,
+      { baseUrl, secretLen: lastUnauthorized.secretLen },
     );
-  } finally {
-    clearTimeout(timeout);
   }
 
-  const rawBody = await response.text().catch(() => "");
-  const payload = parseJsonSafe<AmazefCreateResponse | null>(rawBody, null);
-
-  console.log("[Amazef list] create response", {
-    status: response.status,
-    ok: response.ok,
-    hasPayload: Boolean(payload),
-    error: payload?.error ?? null,
-    bodyPreview: rawBody.replace(/\s+/g, " ").slice(0, 240),
-  });
-
-  if (!response.ok || !payload || payload.success === false) {
-    throw mapAmazefCreateFailure(response.status, payload, rawBody, response.statusText, {
-      baseUrl,
-      secretLen: secret.length,
-    });
-  }
-
-  return {
-    sku: payload.sku ? String(payload.sku) : (draft.product.internalProductSku ?? ""),
-    offerId: payload.productId != null ? String(payload.productId) : "",
-    listingId: payload.productId != null ? String(payload.productId) : null,
-    listingUrl: resolveAmazefListingUrl(payload.listingUrl, payload.productId),
-    variants: draft.variants.map((variant) => {
-      const source = draft.product.variants?.find((entry) => entry.id === variant.id);
-      return {
-        sku: variant.sku,
-        offerId: payload.productId != null ? String(payload.productId) : "",
-        label: variant.label,
-        price: variant.price > 0 ? variant.price : draft.listing.suggestedPrice,
-        quantity: resolveSellableQuantity(variant),
-        aliVariantId: variant.id,
-        aliPrice: variant.aliExpressPrice ?? source?.price ?? draft.product.price,
-        aliStock: source?.stock ?? draft.product.stock,
-      };
-    }),
-  };
+  throw new AmazefListingError(
+    "AMAZEF_LISTING_SECRET is not configured. Add the same secret used by Amazef, then redeploy.",
+    500,
+    "",
+  );
 }
 
 function resolveAmazefListingUrl(
@@ -313,9 +395,14 @@ function normalizeDraftForAmazef(
     variants.length === 1
       ? variants[0].stock
       : variants.reduce((sum, variant) => sum + variant.stock, 0);
+  const singleVariantPrice = variants.length === 1 ? variants[0].price : null;
 
   return {
     ...draft,
+    listing:
+      singleVariantPrice != null && singleVariantPrice > 0
+        ? { ...draft.listing, suggestedPrice: singleVariantPrice }
+        : draft.listing,
     variants,
     product: {
       ...draft.product,

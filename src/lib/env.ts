@@ -52,31 +52,45 @@ export const serverEnv = {
       .trim()
       .replace(/\/$/, ""),
   /**
-   * Shared Amazef listing-intake secret. Must exactly match Amazef Railway
-   * `AMAZEF_LISTING_SECRET` (Bearer token). Strips dashboard quotes/BOM.
+   * Shared Amazef listing-intake Bearer token.
+   * Prefer AMAZEF_LISTING_SECRET; fall back to AMAZEF_API_KEY (Railway already
+   * trusts that key for integrations). Strips dashboard quotes/BOM.
    */
-  amazefListingSecret: () => {
-    const candidates = [
-      process.env.AMAZEF_LISTING_SECRET,
-      process.env.LISTING_INTAKE_SECRET,
-      process.env.AMAZEF_INTAKE_SECRET,
-    ];
-    for (const raw of candidates) {
-      let value = String(raw ?? "")
-        .replace(/^\uFEFF/, "")
-        .trim();
-      if (
-        (value.startsWith('"') && value.endsWith('"')) ||
-        (value.startsWith("'") && value.endsWith("'"))
-      ) {
-        value = value.slice(1, -1).trim();
-      }
-      if (value) return value;
-    }
-    return "";
-  },
+  amazefListingSecret: () => amazefListingSecretCandidates()[0] ?? "",
+  /** All unique listing Bearer candidates (listing secret then API key). */
+  amazefListingSecretCandidates,
+  amazefSupabaseUrl: () =>
+    (process.env.AMAZEF_SUPABASE_URL || "").trim().replace(/\/$/, ""),
+  amazefSupabaseServiceKey: () =>
+    (
+      process.env.AMAZEF_SUPABASE_SERVICE_KEY ||
+      process.env.AMAZEF_SUPABASE_SERVICE_ROLE_KEY ||
+      ""
+    ).trim(),
   appUrl: () => process.env.APP_URL?.trim().replace(/\/$/, "") ?? "",
 } as const;
+
+function amazefListingSecretCandidates(): string[] {
+  const out: string[] = [];
+  for (const raw of [
+    process.env.AMAZEF_LISTING_SECRET,
+    process.env.LISTING_INTAKE_SECRET,
+    process.env.AMAZEF_INTAKE_SECRET,
+    process.env.AMAZEF_API_KEY,
+  ]) {
+    let value = String(raw ?? "")
+      .replace(/^\uFEFF/, "")
+      .trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1).trim();
+    }
+    if (value && !out.includes(value)) out.push(value);
+  }
+  return out;
+}
 
 export function getAppOrigin(): string {
   const url = serverEnv.appUrl();

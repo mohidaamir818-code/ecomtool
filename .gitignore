@@ -40,3 +40,6 @@ scripts/*.html
 scripts/ds-raw-*
 scripts/debug-*
 scripts/mtop-*
+
+.vercel
+.env*

@@ -574,7 +574,7 @@ export function ListingsShell({ mode = "list" }: ListingsShellProps) {
       const response = await fetch("/api/generate-listing", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId, product: sourceProduct, recommendedPrice }),
+        body: JSON.stringify({ userId, product: sourceProduct, recommendedPrice, platform: activePlatform }),
       });
 
       const data = await response.json();

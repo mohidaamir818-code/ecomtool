@@ -193,14 +193,23 @@ export function buildDescriptionHtmlWithImages(
   descriptionHtml: string,
   descriptionPhotos: ListingPhotoDraft[] | undefined,
   appOrigin: string,
+  imageAlt = "",
 ): string {
   const urls = getSelectedDescriptionPhotos(descriptionPhotos);
   if (urls.length === 0) return descriptionHtml;
+  const htmlEscapes: Record<string, string> = {
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  };
+  const escapedAlt = imageAlt.replace(/[&<>"']/g, (char) => htmlEscapes[char]);
 
   const imagesHtml = urls
     .map(
       (url) =>
-        `<img src="${descriptionImageSrc(url, appOrigin)}" alt="" style="max-width:100%;margin-bottom:10px;display:block" />`,
+        `<img src="${descriptionImageSrc(url, appOrigin)}" alt="${escapedAlt}" style="max-width:100%;margin-bottom:10px;display:block" />`,
     )
     .join("\n");
 
