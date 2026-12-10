@@ -13,7 +13,7 @@ import {
   writeSavedAmazefHandlingTime,
 } from "@/features/listings/lib/amazef-auto-listing";
 import { ensureAmazefOffers } from "@/features/listings/lib/amazef-offers";
-import { AMAZEF_CATEGORIES, splitAmazefCategory } from "@/features/listings/lib/amazef-categories";
+import { AMAZEF_CATEGORIES, AMAZEF_CATEGORY_TREE, splitAmazefCategory } from "@/features/listings/lib/amazef-categories";
 import { ebayPrimaryButtonClass, ebaySecondaryButtonClass } from "@/features/listings/lib/ebay-ui";
 import { AmazefBestOffersPanel } from "./AmazefBestOffersPanel";
 import { EbayDescriptionImagesPanel } from "./EbayDescriptionImagesPanel";
@@ -274,6 +274,7 @@ export function AmazefAutoListReviewPage({
   const { category: amazefCategory, subcategory: amazefSubcategory } = splitAmazefCategory(
     draft.listing.categorySuggestion,
   );
+  const titleWordCount = draft.listing.seoTitle.trim().split(/\s+/).filter(Boolean).length;
   const skuValue = draft.product.internalProductSku ?? "";
 
   return (
@@ -321,13 +322,16 @@ export function AmazefAutoListReviewPage({
           <div className="relative mt-2">
             <input
               type="text"
-              maxLength={80}
               value={draft.listing.seoTitle}
-              onChange={(event) => updateListing({ seoTitle: event.target.value })}
+                onChange={(event) => {
+                  const value = event.target.value.trimStart();
+                  const words = value.split(/\s+/).filter(Boolean);
+                  updateListing({ seoTitle: words.length > 30 ? words.slice(0, 30).join(" ") : value });
+                }}
               className="w-full rounded-lg border border-[#C5C5C5] bg-white px-3 py-3 pr-16 text-sm outline-none focus:border-[#3665F3]"
             />
             <span className="pointer-events-none absolute bottom-2 right-3 text-xs text-[#707070]">
-              {draft.listing.seoTitle.length}/80
+                {titleWordCount}/30 words
             </span>
           </div>
         </label>
@@ -365,18 +369,20 @@ export function AmazefAutoListReviewPage({
                 onChange({
                   listing: {
                     ...draft.listing,
-                    categorySuggestion: [event.target.value, amazefSubcategory].filter(Boolean).join(" > "),
+                      categorySuggestion: event.target.value,
                   },
                 })
               }
               className="mt-2 w-full rounded-lg border border-[#C5C5C5] bg-white px-3 py-3 text-sm outline-none focus:border-[#3665F3]"
             >
-              {AMAZEF_CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}
+              {AMAZEF_CATEGORIES.map((category) => (
+                <option key={category} value={category}>{category}</option>
+              ))}
             </select>
           </label>
           <label className="mt-4 block max-w-xl">
             <span className="text-sm font-medium text-[#191919]">Subcategory</span>
-            <input
+            <select
               value={amazefSubcategory}
               onChange={(event) =>
                 onChange({
@@ -386,9 +392,13 @@ export function AmazefAutoListReviewPage({
                   },
                 })
               }
-              placeholder="Add the closest matching subcategory"
               className="mt-2 w-full rounded-lg border border-[#C5C5C5] bg-white px-3 py-3 text-sm outline-none focus:border-[#3665F3]"
-            />
+            >
+              <option value="">Select a subcategory</option>
+              {AMAZEF_CATEGORY_TREE[amazefCategory].map((subcategory) => (
+                <option key={subcategory} value={subcategory}>{subcategory}</option>
+              ))}
+            </select>
           </label>
         </div>
       </section>

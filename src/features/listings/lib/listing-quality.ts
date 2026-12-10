@@ -18,6 +18,15 @@ function scoreTitleLength(len: number): { points: number; passed: boolean } {
   return { points: 0, passed: false };
 }
 
+function scoreAmazefTitleWords(count: number): { points: number; passed: boolean } {
+  if (count > 30) return { points: 0, passed: false };
+  if (count >= 20) return { points: 20, passed: true };
+  if (count >= 12) return { points: 15, passed: true };
+  if (count >= 6) return { points: 10, passed: true };
+  if (count >= 4) return { points: 5, passed: false };
+  return { points: 0, passed: false };
+}
+
 function scorePhotoCount(count: number): { points: number; passed: boolean } {
   if (count >= 8) return { points: 20, passed: true };
   if (count >= 5) return { points: 15, passed: false };
@@ -42,18 +51,27 @@ export function computeListingQualityScore(
   const tips: string[] = [];
 
   const titleLen = draft.listing.seoTitle.trim().length;
-  const titleScore = scoreTitleLength(titleLen);
+  const titleWords = draft.listing.seoTitle.trim().split(/\s+/).filter(Boolean).length;
+  const titleScore = platform === "amazef" ? scoreAmazefTitleWords(titleWords) : scoreTitleLength(titleLen);
   checks.push({
     id: "title",
     label: "Title length",
     passed: titleScore.passed,
     points: titleScore.points,
     maxPoints: 20,
-    detail: `${titleLen}/80 characters`,
-    tip: titleScore.passed ? undefined : "Expand your title to 75–80 characters with keywords at the start.",
+    detail: platform === "amazef" ? `${titleWords}/30 words` : `${titleLen}/80 characters`,
+    tip: titleScore.passed
+      ? undefined
+      : platform === "amazef"
+        ? "Use at least 6 accurate words and keep the title within 30 words."
+        : "Expand your title to 75–80 characters with keywords at the start.",
   });
   if (!titleScore.passed) {
-    tips.push(`Expand your title to 75–80 characters for maximum ${platformName} visibility.`);
+    tips.push(
+      platform === "amazef"
+        ? `Use 6–30 accurate words in the title for ${platformName}.`
+        : `Expand your title to 75–80 characters for maximum ${platformName} visibility.`,
+    );
   }
 
   const photoCount = getSelectedPhotos(draft).length;

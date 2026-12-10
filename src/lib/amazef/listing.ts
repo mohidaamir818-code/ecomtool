@@ -169,9 +169,17 @@ export async function listDraftOnAmazef(
   );
 
   const listingDraft = normalizeDraftForAmazef(draft, shippingDaysLabel, handlingTimeLabel);
+  const categoryPath = normalizeAmazefCategoryPath(listingDraft.listing.categorySuggestion);
+  if (!categoryPath) {
+    throw new AmazefListingError(
+      "Select a category and subcategory from Amazef's current options before listing.",
+      400,
+      "",
+    );
+  }
   listingDraft.listing = {
     ...listingDraft.listing,
-    categorySuggestion: normalizeAmazefCategoryPath(listingDraft.listing.categorySuggestion),
+    categorySuggestion: categoryPath,
   };
   const descriptionPhotos = listingDraft.descriptionPhotos ?? [];
   if (descriptionPhotos.some((photo) => photo.selected)) {

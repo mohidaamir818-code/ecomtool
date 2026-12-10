@@ -6,6 +6,7 @@ import type { ListingDraft, ListOnEbayResult } from "@/types/listing-generator";
 import type { AmazefPromotionPayload } from "@/lib/amazef/listing";
 import { getAppOrigin } from "@/lib/env";
 import { buildDescriptionHtmlWithImages } from "@/features/listings/lib/draft-utils";
+import { normalizeAmazefCategoryPath, splitAmazefCategory } from "@/features/listings/lib/amazef-categories";
 
 type SellerUser = {
   id: string;
@@ -197,6 +198,8 @@ const OPTIONAL_PRODUCT_COLUMNS = [
   "original_price",
   "main_image_index",
   "supplier_product_id",
+  "subcategory",
+  "sub_category",
 ] as const;
 
 async function insertProductWithOptionalColumnFallback(
@@ -254,6 +257,33 @@ async function insertProductWithOptionalColumnFallback(
   throw new Error("Product insert failed after optional column fallbacks");
 }
 
+async function updateProductWithOptionalColumnFallback(
+  supabase: SupabaseClient,
+  productId: string,
+  sellerId: string,
+  row: Record<string, unknown>,
+): Promise<void> {
+  const attempt: Record<string, unknown> = { ...row };
+  for (let pass = 0; pass <= OPTIONAL_PRODUCT_COLUMNS.length; pass++) {
+    const { error } = await supabase
+      .from("products")
+      .update(attempt)
+      .eq("id", productId)
+      .eq("seller_id", sellerId);
+    if (!error) return;
+
+    const message = String(error.message || "");
+    if (!/column|does not exist|schema cache/i.test(message)) throw error;
+    const missingColumn = OPTIONAL_PRODUCT_COLUMNS.find(
+      (column) => column in attempt && new RegExp(column, "i").test(message),
+    );
+    const columnToRemove = missingColumn ?? OPTIONAL_PRODUCT_COLUMNS.find((column) => column in attempt);
+    if (!columnToRemove) throw error;
+    delete attempt[columnToRemove];
+  }
+  throw new Error("Product update failed after optional column fallbacks.");
+}
+
 /**
  * Create/update an Amazef listing by writing to Amazef's Supabase directly
  * (same DB the Railway intake API uses). Used when Railway Bearer auth rejects
@@ -277,20 +307,24 @@ export async function listDraftOnAmazefDirect(
     throw new Error("Amazef seller not found for the connected email.");
   }
 
-  const title = String(draft.listing.seoTitle || "").trim().slice(0, 80);
+  const title = String(draft.listing.seoTitle || "").trim();
+  const titleWordCount = title.split(/\s+/).filter(Boolean).length;
   const singleVariantPrice = draft.variants.length === 1 ? Number(draft.variants[0].price) : null;
   const suggestedPrice =
     singleVariantPrice != null && Number.isFinite(singleVariantPrice) && singleVariantPrice > 0
       ? singleVariantPrice
       : Number(draft.listing.suggestedPrice);
-  if (!title || !Number.isFinite(suggestedPrice) || suggestedPrice <= 0) {
-    throw new Error("Listing title and price are required.");
-  }
+  if (!title) throw new Error("Listing title is required.");
+  if (titleWordCount > 30) throw new Error("Amazef titles must be 30 words or fewer.");
+  if (!Number.isFinite(suggestedPrice) || suggestedPrice <= 0) throw new Error("Listing price is required.");
 
   const images = resolveGallery(draft);
   if (!images.length) {
     throw new Error("At least one selected photo is required.");
   }
+  const categoryPath = normalizeAmazefCategoryPath(draft.listing.categorySuggestion);
+  if (!categoryPath) throw new Error("Choose an exact Amazef category and subcategory before listing.");
+  const { category, subcategory } = splitAmazefCategory(categoryPath);
 
   const variantSkus = buildVariantSkus(draft, suggestedPrice);
   const inventory = computeInventory(draft, variantSkus);
@@ -350,6 +384,8 @@ export async function listDraftOnAmazefDirect(
     },
     submittedAtUtc: (priorMeta.submittedAtUtc as string) || new Date().toISOString(),
     mainImageIndex: 0,
+    category,
+    subcategory,
   };
 
   const row = {
@@ -365,7 +401,9 @@ export async function listDraftOnAmazefDirect(
     price: suggestedPrice,
     images,
     main_image_index: 0,
-    category: draft.listing.categorySuggestion?.trim() || "Home & Living",
+    category,
+    subcategory,
+    sub_category: subcategory,
     inventory,
     is_active: true,
     is_removed: false,
@@ -384,15 +422,8 @@ export async function listDraftOnAmazefDirect(
 
   let productId: string;
   if (existing?.id) {
-    const { data, error } = await supabase
-      .from("products")
-      .update(row)
-      .eq("id", existing.id)
-      .eq("seller_id", seller.id)
-      .select("id")
-      .single();
-    if (error) throw error;
-    productId = String(data.id);
+    await updateProductWithOptionalColumnFallback(supabase, String(existing.id), seller.id, row);
+    productId = String(existing.id);
   } else {
     const inserted = await insertProductWithOptionalColumnFallback(supabase, row);
     productId = inserted;

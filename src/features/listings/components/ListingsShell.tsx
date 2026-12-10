@@ -1015,7 +1015,13 @@ export function ListingsShell({ mode = "list" }: ListingsShellProps) {
     if (step === 2 && !currentPricingBreakdown) return "Apply your pricing preferences before continuing.";
     if (step === 4) {
       if (!currentListing?.seoTitle.trim()) return "Title is required.";
-      if (currentListing.seoTitle.length > 80) return "Title must be 80 characters or less.";
+      if (activePlatform === "amazef") {
+        if (currentListing.seoTitle.trim().split(/\s+/).filter(Boolean).length > 30) {
+          return "Amazef titles must be 30 words or fewer.";
+        }
+      } else if (currentListing.seoTitle.length > 80) {
+        return "eBay titles must be 80 characters or less.";
+      }
       if ((currentListing?.suggestedPrice ?? 0) <= 0) return "Price must be greater than 0.";
     }
     if (step === 5) {

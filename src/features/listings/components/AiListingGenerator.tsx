@@ -141,6 +141,7 @@ export function AiListingGenerator({
         <ListingPreviewEditor
           userId={userId}
           listing={listing}
+          platform={platform}
           onChange={(next) => onListingChange?.(next)}
           descriptionPhotos={descriptionPhotos}
         />

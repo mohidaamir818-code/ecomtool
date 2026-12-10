@@ -20,7 +20,9 @@ function ensureListingPhotosSelected(draft: ListingDraft): ListingDraft {
 
 function validateDraft(draft: ListingDraft): string | null {
   if (!draft.listing.seoTitle.trim()) return "Title is required.";
-  if (draft.listing.seoTitle.length > 80) return "Title must be 80 characters or less.";
+  if (draft.listing.seoTitle.trim().split(/\s+/).filter(Boolean).length > 30) {
+    return "Amazef titles must be 30 words or fewer.";
+  }
   if (draft.listing.suggestedPrice <= 0) return "Price must be greater than 0.";
   if (!draft.photos.some((photo) => Boolean(photo.url?.trim()))) {
     return "Select at least one photo.";

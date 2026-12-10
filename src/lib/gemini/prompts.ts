@@ -1,7 +1,7 @@
 import "server-only";
 
 import type { ListingProductSource, ListingPlatform } from "@/types/listing-generator";
-import { AMAZEF_CATEGORIES } from "@/features/listings/lib/amazef-categories";
+import { AMAZEF_CATEGORY_TREE } from "@/features/listings/lib/amazef-categories";
 import {
   CANONICAL_ITEM_SPECIFIC_NAMES,
   DEFAULT_EBAY_CONDITION,
@@ -25,6 +25,13 @@ export function buildListingPrompt(
   const fieldList = CANONICAL_ITEM_SPECIFIC_NAMES.join(", ");
 
   const platformName = platform === "amazef" ? "Amazef UK" : "eBay UK";
+  const titleLengthRule =
+    platform === "amazef"
+      ? "- MUST contain no more than 30 words; use fewer when that gives a clearer, natural title"
+      : "- MUST be 80 characters or fewer";
+  const amazefCategoryTree = Object.entries(AMAZEF_CATEGORY_TREE)
+    .map(([category, subcategories]) => `${category}: ${subcategories.join(", ")}`)
+    .join("\n");
 
   return `You are an expert ${platformName} listing copywriter for online sellers.
 
@@ -40,7 +47,8 @@ PRODUCT DATA:
 - Detected sizes: ${sizes.length > 0 ? sizes.join(", ") : "none"}
 
 RULES FOR seoTitle:
-- Keep it under 80 characters, and use the available space naturally without filler or repeated keywords
+- Write a fresh, original SEO title from the product facts. Do not copy the supplier title or preserve its phrase order; reword it naturally while keeping the product identity accurate
+${titleLengthRule}
 - Start with the most searchable main keyword first
 - Include key feature and condition (New)
 - No brand names — never use Nike, Apple, Samsung, etc.
@@ -49,7 +57,8 @@ RULES FOR seoTitle:
 
 RULES FOR descriptionHtml:
 - Valid, clean HTML: h2, p, ul, li, strong
-- Start with H2 containing the product name
+- Write a fresh description in your own words. Paraphrase the supplier description sentence by sentence; keep the same supported product facts, but change the wording and sentence structure. Do not copy supplier sentences or phrases
+- Start with an H2 using the rewritten product name; do not copy the supplier title into the heading
 - Lead with the main product keyword naturally in the opening paragraph; use related terms only when they accurately describe this item
 - Key features as bullet points with bold labels (e.g. <strong>Material:</strong> ...)
 - Include Compatibility section if relevant
@@ -77,7 +86,7 @@ RULES FOR itemSpecifics:
 OTHER RULES:
 - suggestedPrice: use ${price} ${currency}
 - categorySuggestion: choose the most specific accurate category and subcategory path for ${platformName}
-${platform === "amazef" ? `- Amazef top-level categories are: ${AMAZEF_CATEGORIES.join(", ")}. The first path segment MUST be exactly one of these; add a relevant subcategory after > when it is clear.` : "- Use the best eBay UK category path as text."}
+${platform === "amazef" ? `- Select only an exact Amazef category and subcategory from this current taxonomy. Return the exact labels joined as "Category > Subcategory"; do not invent, rename, or substitute taxonomy labels:\n${amazefCategoryTree}` : "- Use the best eBay UK category path as text."}
 - condition: "${DEFAULT_EBAY_CONDITION}" unless clearly used product
 - brand: ALWAYS "${UNBRANDED}"
 
@@ -91,7 +100,7 @@ CRITICAL JSON RULES:
 - Must start with { and end with }
 - No trailing commas, no comments inside JSON
 - Escape quotes and newlines inside string values
-- Keep descriptionHtml and all string values under 500 characters where possible
+- Keep the description concise and useful; prioritize accurate paraphrasing over matching the supplier's wording
 
 Return ONLY valid JSON with this exact shape:
 {

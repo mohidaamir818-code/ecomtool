@@ -9,7 +9,7 @@ import {
   UNBRANDED,
 } from "@/lib/listings/item-specifics";
 import { sanitizeListingContent } from "@/lib/listings/listing-sanitize";
-import { AMAZEF_CATEGORIES } from "@/features/listings/lib/amazef-categories";
+import { AMAZEF_CATEGORIES, AMAZEF_CATEGORY_TREE } from "@/features/listings/lib/amazef-categories";
 import type { GeneratedListing, ListingPlatform, ListingProductSource } from "@/types/listing-generator";
 
 interface AiListingResponse {
@@ -22,8 +22,16 @@ interface AiListingResponse {
   condition?: string;
 }
 
-function normalizeSeoTitle(title: string, productTitle: string): string {
+function normalizeSeoTitle(
+  title: string,
+  productTitle: string,
+  platform: ListingPlatform,
+): string {
   const clean = title.replace(/\s+/g, " ").trim();
+  if (platform === "amazef") {
+    if (!clean) throw new AiProviderError("Amazef title is empty after content checks.");
+    return clean.split(/\s+/).slice(0, 30).join(" ");
+  }
   const fallback = productTitle.replace(/\s+/g, " ").trim();
   const candidate = clean || fallback;
   if (candidate.length <= 80) return candidate;
@@ -32,33 +40,25 @@ function normalizeSeoTitle(title: string, productTitle: string): string {
   return (lastSpace >= 48 ? cut.slice(0, lastSpace) : cut).trim();
 }
 
-function normalizeAmazefCategory(value: string, product: ListingProductSource): string {
+function normalizeAmazefCategory(value: string): string | null {
   const [suggestedRoot, ...subcategory] = value.split(">").map((part) => part.trim());
   const root = AMAZEF_CATEGORIES.find((category) => category.toLowerCase() === suggestedRoot?.toLowerCase());
-  if (root) return [root, ...subcategory.filter(Boolean)].join(" > ");
+  if (!root) return null;
+  const suggestedSubcategory = subcategory.join(" > ");
+  const exactSubcategory = AMAZEF_CATEGORY_TREE[root].find(
+    (entry) => entry.toLowerCase() === suggestedSubcategory.toLowerCase(),
+  );
+  return exactSubcategory ? `${root} > ${exactSubcategory}` : null;
+}
 
-  const text = `${product.title} ${product.description ?? ""} ${value}`.toLowerCase();
-  const rules: Array<[string, RegExp]> = [
-    ["Tech Accessories", /phone|charger|cable|adapter|computer|headphone|earbud|speaker|power bank|smart home|tablet|usb|tech/],
-    ["Clothing", /shirt|dress|coat|jacket|trouser|sock|vest|clothing|hoodie|sweater|underwear/],
-    ["Shoes", /shoe|sneaker|boot|slipper|sandal|footwear/],
-    ["Bags & Accessories", /bag|wallet|purse|backpack|luggage|handbag/],
-    ["Beauty & Personal Care", /beauty|skin|cosmetic|makeup|hair|tooth|shaver|groom|personal care/],
-    ["Kitchen & Dining", /kitchen|cook|utensil|pan |pot |dining|food storage|bottle|mug/],
-    ["Pets & Pet Supplies", /pet|dog|cat|puppy|kitten|aquarium/],
-    ["Automotives", /car |automotive|vehicle|motorcycle|auto |windshield|steering/],
-    ["Sports & Outdoors", /sport|fitness|camping|outdoor|hiking|cycling|exercise|fishing/],
-    ["Toys & Games", /toy|game|puzzle|doll|lego|playset/],
-    ["Baby & Kids", /baby|infant|toddler|kids|children/],
-    ["Jewellery & Watches", /jewel|watch|bracelet|necklace|earring|ring/],
-    ["Furniture", /furniture|chair|table|sofa|desk|shelf|cabinet/],
-    ["Tools & Home Improvement", /tool|drill|screw|repair|hardware|plumbing|electrical|improvement/],
-    ["Gaming", /gaming|console|controller|playstation|xbox/],
-    ["Office & Stationery", /office|stationery|pen |notebook|printer|desk organizer/],
-    ["Gifts & Special Occasions", /gift|birthday|christmas|party|wedding|holiday/],
-  ];
-  const match = rules.find(([, pattern]) => pattern.test(text))?.[0];
-  return match ?? "Home & Living";
+function normalizedWords(value: string): string {
+  return value
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, " and ")
+    .toLowerCase()
+    .match(/[\p{L}\p{N}]+/gu)
+    ?.join(" ") ?? "";
 }
 
 function normalizeCondition(raw?: string): string {
@@ -90,6 +90,24 @@ export async function generateEbayListing(
         buildListingPrompt(product, recommendedPrice ?? fallbackPrice, platform),
         { maxTokens: 4096 },
       );
+      if (platform === "amazef") {
+        if (!raw.seoTitle?.trim() || !raw.descriptionHtml?.trim()) {
+          raw = null;
+          throw new AiProviderError("Amazef title and rewritten description are required.");
+        }
+        if (
+          normalizedWords(raw.seoTitle) === normalizedWords(product.title) ||
+          (product.description &&
+            normalizedWords(raw.descriptionHtml) === normalizedWords(product.description))
+        ) {
+          raw = null;
+          throw new AiProviderError("Amazef listing copy must be reworded from the supplier text.");
+        }
+        if (!normalizeAmazefCategory(raw.categorySuggestion?.trim() || "")) {
+          raw = null;
+          throw new AiProviderError("AI category was not an exact Amazef category and subcategory.");
+        }
+      }
       break;
     } catch (error) {
       lastError = error instanceof Error ? error : new Error("AI request failed.");
@@ -115,21 +133,23 @@ export async function generateEbayListing(
 
   const sanitized = sanitizeListingContent({
     seoTitle: raw.seoTitle ?? product.title,
-    descriptionHtml: raw.descriptionHtml?.trim() || `<p>${product.description ?? product.title}</p>`,
+    descriptionHtml:
+      raw.descriptionHtml?.trim() ||
+      (platform === "amazef" ? "" : `<p>${product.description ?? product.title}</p>`),
     itemSpecifics,
   });
 
   itemSpecifics = sanitized.itemSpecifics;
 
   return {
-    seoTitle: normalizeSeoTitle(sanitized.seoTitle, product.title),
+    seoTitle: normalizeSeoTitle(sanitized.seoTitle, product.title, platform),
     descriptionHtml: sanitized.descriptionHtml,
     suggestedPrice,
     currency: raw.currency?.trim() || currency,
     itemSpecifics,
     categorySuggestion:
       platform === "amazef"
-        ? normalizeAmazefCategory(raw.categorySuggestion?.trim() || "", product)
+        ? normalizeAmazefCategory(raw.categorySuggestion?.trim() || "") ?? ""
         : raw.categorySuggestion?.trim() || "General",
     categoryId: null,
     condition,
